@@ -766,7 +766,7 @@ void Selection::updateSelectedElements()
                 appendFiltered(e);
             }
             EngravingItem* e = s->element(st);
-            if (!e || e->generated() || e->isTimeSig() || e->isKeySig()) {
+            if (!e || e->generated()) {
                 continue;
             }
 
@@ -1130,7 +1130,9 @@ muse::ByteArray Selection::staffMimeData() const
         }
         xml.endElement();     // </voiceOffset>
 
-        rw::RWRegister::writer()->writeSegments(xml, &filter, startTrack, endTrack, seg1, seg2, false, false, curTick);
+        bool forceTimeSig = filter.isFiltered(ElementsSelectionFilterTypes::KEY_SIGNATURE)
+                            || filter.isFiltered(ElementsSelectionFilterTypes::TIME_SIGNATURE);
+        rw::RWRegister::writer()->writeSegments(xml, &filter, startTrack, endTrack, seg1, seg2, false, forceTimeSig, curTick);
         xml.endElement();
     }
 

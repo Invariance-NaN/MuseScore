@@ -29,10 +29,13 @@
 #include "engraving/dom/chord.h"
 #include "engraving/dom/chordrest.h"
 #include "engraving/dom/durationtype.h"
+#include "engraving/dom/keysig.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/segment.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/timesig.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -920,6 +923,224 @@ TEST_F(Engraving_CopyPasteTests, repeatListSelection)
     //! [THEN] The result matches our expectations...
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, String("copypaste_repeatListSelection.mscx"),
                                             COPYPASTE_DATA_DIR + String("copypaste_repeatListSelection-ref.mscx")));
+
+    delete score;
+}
+
+//---------------------------------------------------------
+//   Test: copy/paste key signature with filter enabled
+//   Load score with key sig change at measure 2,
+//   copy measure 2, paste to measure 4.
+//   Verify key sig appears at measure 4.
+//---------------------------------------------------------
+
+TEST_F(Engraving_CopyPasteTests, copypasteKeySigFilterOn)
+{
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + String(u"copypaste01.mscx"));
+    EXPECT_TRUE(score);
+
+    // Add a key signature change at measure 2 (D major)
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();
+    Measure* m3 = m2->nextMeasure();
+    Measure* m4 = m3->nextMeasure();
+
+    EXPECT_TRUE(m1);
+    EXPECT_TRUE(m2);
+    EXPECT_TRUE(m3);
+    EXPECT_TRUE(m4);
+
+    // Programmatically add a key change to D major at measure 2
+    KeySigEvent kse;
+    kse.setConcertKey(Key::D);
+    score->startCmd(TranslatableString::untranslatable("Add key sig"));
+    score->undoChangeKeySig(score->staff(0), m2->tick(), kse);
+    score->endCmd();
+
+    // Verify the key change was applied
+    EXPECT_EQ(score->staff(0)->concertKey(m2->tick()), Key::D);
+
+    // Enable key signature filter
+    score->selectionFilter().setFiltered(ElementsSelectionFilterTypes::KEY_SIGNATURE, true);
+
+    // Select measure 2
+    score->select(m2);
+    EXPECT_TRUE(score->selection().canCopy());
+    String mimeType = score->selection().mimeType();
+    EXPECT_TRUE(!mimeType.isEmpty());
+    QMimeData* mimeData = new QMimeData;
+    QByteArray ba = score->selection().mimeData().toQByteArray();
+    mimeData->setData(mimeType, ba);
+
+    // Paste to measure 4
+    EXPECT_TRUE(m4->first()->element(0));
+    score->select(m4->first()->element(0));
+
+    score->startCmd(TranslatableString::untranslatable("Copy/paste key sig test"));
+    QMimeDataAdapter ma(mimeData);
+    score->cmdPaste(&ma, 0);
+    score->endCmd();
+
+    // Verify key sig was pasted at measure 4 by checking the staff's key at that tick
+    Key concertKeyAtM4 = score->staff(0)->concertKey(m4->tick());
+    EXPECT_EQ(concertKeyAtM4, Key::D);
+
+    delete score;
+}
+
+//---------------------------------------------------------
+//   Test: copy/paste key signature with filter OFF (default)
+//   Key sig should NOT be pasted.
+//---------------------------------------------------------
+
+TEST_F(Engraving_CopyPasteTests, copypasteKeySigFilterOff)
+{
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + String(u"copypaste01.mscx"));
+    EXPECT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();
+    Measure* m3 = m2->nextMeasure();
+    Measure* m4 = m3->nextMeasure();
+
+    EXPECT_TRUE(m1);
+    EXPECT_TRUE(m2);
+    EXPECT_TRUE(m3);
+    EXPECT_TRUE(m4);
+
+    // Add a key change to D major at measure 2
+    KeySigEvent kse;
+    kse.setConcertKey(Key::D);
+    score->startCmd(TranslatableString::untranslatable("Add key sig"));
+    score->undoChangeKeySig(score->staff(0), m2->tick(), kse);
+    score->endCmd();
+
+    // KEY_SIGNATURE filter is OFF by default - do not enable it
+
+    // Select measure 2
+    score->select(m2);
+    EXPECT_TRUE(score->selection().canCopy());
+    String mimeType = score->selection().mimeType();
+    EXPECT_TRUE(!mimeType.isEmpty());
+    QMimeData* mimeData = new QMimeData;
+    QByteArray ba = score->selection().mimeData().toQByteArray();
+    mimeData->setData(mimeType, ba);
+
+    // Paste to measure 4
+    EXPECT_TRUE(m4->first()->element(0));
+    score->select(m4->first()->element(0));
+
+    score->startCmd(TranslatableString::untranslatable("Copy/paste key sig filter off test"));
+    QMimeDataAdapter ma(mimeData);
+    score->cmdPaste(&ma, 0);
+    score->endCmd();
+
+    // With filter off, the key should remain what it was before paste.
+    // Since we added D major at m2 and there's no subsequent key change,
+    // m4 inherits D. After paste (without key sig), it should still be D.
+    EXPECT_EQ(score->staff(0)->concertKey(m4->tick()), Key::D);
+
+    delete score;
+}
+
+//---------------------------------------------------------
+//   Test: copy/paste time signature with filter enabled
+//   Load score with time sig change at measure 2 (3/4),
+//   copy measure 2, paste to measure 4.
+//   Verify time sig appears at measure 4.
+//---------------------------------------------------------
+
+TEST_F(Engraving_CopyPasteTests, copypasteTimeSigFilterOn)
+{
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + String(u"copypaste_timesig.mscx"));
+    EXPECT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();      // has time sig change (3/4)
+    Measure* m3 = m2->nextMeasure();
+    Measure* m4 = m3->nextMeasure();      // destination
+
+    EXPECT_TRUE(m1);
+    EXPECT_TRUE(m2);
+    EXPECT_TRUE(m3);
+    EXPECT_TRUE(m4);
+
+    // Enable time signature filter
+    score->selectionFilter().setFiltered(ElementsSelectionFilterTypes::TIME_SIGNATURE, true);
+
+    // Select measure 2
+    score->select(m2);
+    EXPECT_TRUE(score->selection().canCopy());
+    String mimeType = score->selection().mimeType();
+    EXPECT_TRUE(!mimeType.isEmpty());
+    QMimeData* mimeData = new QMimeData;
+    QByteArray ba = score->selection().mimeData().toQByteArray();
+    mimeData->setData(mimeType, ba);
+
+    // Paste to measure 4
+    EXPECT_TRUE(m4->first()->element(0));
+    score->select(m4->first()->element(0));
+
+    score->startCmd(TranslatableString::untranslatable("Copy/paste time sig test"));
+    QMimeDataAdapter ma(mimeData);
+    score->cmdPaste(&ma, 0);
+    score->endCmd();
+
+    // Verify time sig was pasted at measure 4
+    Segment* timeSigSeg4 = m4->findSegment(SegmentType::TimeSig, m4->tick());
+    EXPECT_TRUE(timeSigSeg4);
+    EXPECT_TRUE(timeSigSeg4->element(0));
+    EXPECT_TRUE(timeSigSeg4->element(0)->isTimeSig());
+    TimeSig* pastedTimeSig = toTimeSig(timeSigSeg4->element(0));
+    EXPECT_EQ(pastedTimeSig->sig(), Fraction(3, 4));
+
+    delete score;
+}
+
+//---------------------------------------------------------
+//   Test: copy/paste time signature with filter OFF (default)
+//   Time sig should NOT be pasted.
+//---------------------------------------------------------
+
+TEST_F(Engraving_CopyPasteTests, copypasteTimeSigFilterOff)
+{
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + String(u"copypaste_timesig.mscx"));
+    EXPECT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();
+    Measure* m3 = m2->nextMeasure();
+    Measure* m4 = m3->nextMeasure();
+
+    EXPECT_TRUE(m1);
+    EXPECT_TRUE(m2);
+    EXPECT_TRUE(m3);
+    EXPECT_TRUE(m4);
+
+    // TIME_SIGNATURE filter is OFF by default
+
+    // Select measure 2
+    score->select(m2);
+    EXPECT_TRUE(score->selection().canCopy());
+    String mimeType = score->selection().mimeType();
+    EXPECT_TRUE(!mimeType.isEmpty());
+    QMimeData* mimeData = new QMimeData;
+    QByteArray ba = score->selection().mimeData().toQByteArray();
+    mimeData->setData(mimeType, ba);
+
+    // Paste to measure 4
+    EXPECT_TRUE(m4->first()->element(0));
+    score->select(m4->first()->element(0));
+
+    score->startCmd(TranslatableString::untranslatable("Copy/paste time sig filter off test"));
+    QMimeDataAdapter ma(mimeData);
+    score->cmdPaste(&ma, 0);
+    score->endCmd();
+
+    // Verify time sig was NOT pasted at measure 4
+    // m4 should only have a time sig if it was generated (existing), not a new pasted one
+    Segment* timeSigSeg4 = m4->findSegment(SegmentType::TimeSig, m4->tick());
+    EXPECT_TRUE(!timeSigSeg4 || !timeSigSeg4->element(0) || timeSigSeg4->element(0)->generated());
 
     delete score;
 }

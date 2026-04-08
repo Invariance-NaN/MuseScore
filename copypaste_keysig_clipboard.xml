@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<StaffList version="2.00" tick="1/1" len="4/4" staff="0" staves="1">
+  <Staff id="0">
+    <voiceOffset>
+      <voice id="0">0</voice>
+      </voiceOffset>
+    <location>
+      <fractions>1/1</fractions>
+      </location>
+    <KeySig>
+      <concertKey>0</concertKey>
+      </KeySig>
+    <TimeSig>
+      <sigN>4</sigN>
+      <sigD>4</sigD>
+      </TimeSig>
+    <Chord>
+      <durationType>quarter</durationType>
+      <Note>
+        <Accidental>
+          <subtype>accidentalSharp</subtype>
+          </Accidental>
+        <pitch>66</pitch>
+        <tpc>20</tpc>
+        </Note>
+      </Chord>
+    <Chord>
+      <durationType>quarter</durationType>
+      <Note>
+        <Accidental>
+          <subtype>accidentalSharp</subtype>
+          </Accidental>
+        <pitch>68</pitch>
+        <tpc>22</tpc>
+        </Note>
+      </Chord>
+    <Chord>
+      <durationType>quarter</durationType>
+      <Note>
+        <pitch>69</pitch>
+        <tpc>17</tpc>
+        </Note>
+      </Chord>
+    <Chord>
+      <durationType>quarter</durationType>
+      <Note>
+        <pitch>71</pitch>
+        <tpc>19</tpc>
+        </Note>
+      </Chord>
+    </Staff>
+  </StaffList>

@@ -89,6 +89,12 @@ QString ElementsSelectionFilterModel::titleForType(const SelectionFilterTypesVar
         return muse::qtrc("notation", "Tremolos");
     case ElementsSelectionFilterTypes::GRACE_NOTE:
         return muse::qtrc("notation", "Grace notes");
+    case ElementsSelectionFilterTypes::TEMPO_MARKING:
+        return muse::qtrc("notation", "Tempo markings");
+    case ElementsSelectionFilterTypes::TIME_SIGNATURE:
+        return muse::qtrc("notation", "Time signatures");
+    case ElementsSelectionFilterTypes::KEY_SIGNATURE:
+        return muse::qtrc("notation", "Key signatures");
     case ElementsSelectionFilterTypes::NONE:
         break;
     }

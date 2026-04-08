@@ -424,10 +424,7 @@ static EngravingItem* pasteSystemObject(EditData& srcData, EngravingItem* target
         return nullptr;
     }
 
-    if (srcData.element && srcData.element->isTimeSig()) {
-        // Don't allow copypasting time signatures
-        return nullptr;
-    }
+    // TimeSig paste is now supported (gated by SelectionFilter on the copy side)
 
     Score* targetScore = target->score();
     Staff* targetStaff = target->staff();

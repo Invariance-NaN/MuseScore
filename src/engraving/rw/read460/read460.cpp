@@ -36,6 +36,7 @@
 #include "dom/figuredbass.h"
 #include "dom/fret.h"
 #include "dom/harmony.h"
+#include "dom/keysig.h"
 #include "dom/lyrics.h"
 #include "dom/masterscore.h"
 #include "dom/measurerepeat.h"
@@ -46,6 +47,7 @@
 #include "dom/staff.h"
 #include "dom/text.h"
 #include "dom/tie.h"
+#include "dom/timesig.h"
 #include "dom/tremolotwochord.h"
 #include "dom/tuplet.h"
 
@@ -699,6 +701,54 @@ bool Read460::pasteStaff(XmlReader& e, Segment* dst, staff_idx_t dstStaff, Fract
                     clef->setTrack(ctx.track());
                     clef->setParent(segment);
                     score->undoChangeElement(segment->element(ctx.track()), clef);
+                } else if (tag == "TimeSig") {
+                    Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
+                    Measure* m = score->tick2measure(tick);
+                    if (m) {
+                        Segment* seg = m->undoGetSegment(SegmentType::TimeSig, tick);
+                        TimeSig* ts = Factory::createTimeSig(seg);
+                        ts->setTrack(ctx.track());
+                        ts->setParent(seg);
+                        TRead::read(ts, e, ctx);
+                        ts->setTrack(ctx.track());
+                        EngravingItem* existing = seg->element(ctx.track());
+                        if (existing) {
+                            score->undoChangeElement(existing, ts);
+                        } else {
+                            score->undoAddElement(ts);
+                        }
+                    } else {
+                        e.skipCurrentElement();
+                    }
+                } else if (tag == "KeySig") {
+                    Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
+                    Measure* m = score->tick2measure(tick);
+                    if (m) {
+                        // Parse KeySig XML to extract the key event
+                        KeySigEvent kse;
+                        while (e.readNextStartElement()) {
+                            const AsciiStringView ktag(e.name());
+
+                            if (ktag == "concertKey") {
+                                int val = e.readInt();
+                                kse.setConcertKey(Key(val));
+                            } else if (ktag == "actualKey") {
+                                kse.setKey(Key(e.readInt()));
+                            } else if (ktag == "custom") {
+                                e.readInt();
+                                kse.setCustom(true);
+                            } else {
+                                e.skipCurrentElement();
+                            }
+                        }
+
+                        if (kse.isValid()) {
+                            staff_idx_t staffIdx = ctx.track() / VOICES;
+                            score->undoChangeKeySig(score->staff(staffIdx), tick, kse);
+                        }
+                    } else {
+                        e.skipCurrentElement();
+                    }
                 } else if (tag == "Breath") {
                     Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
                     Measure* m = score->tick2measure(tick);

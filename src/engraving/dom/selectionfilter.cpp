@@ -187,6 +187,12 @@ bool SelectionFilter::canSelect(const EngravingItem* e) const
     case ElementType::TREMOLO_SINGLECHORD:
     case ElementType::TREMOLO_TWOCHORD:
         return isFiltered(ElementsSelectionFilterTypes::TREMOLO);
+    case ElementType::TIMESIG:
+        return isFiltered(ElementsSelectionFilterTypes::TIME_SIGNATURE);
+    case ElementType::KEYSIG:
+        return isFiltered(ElementsSelectionFilterTypes::KEY_SIGNATURE);
+    case ElementType::TEMPO_TEXT:
+        return isFiltered(ElementsSelectionFilterTypes::TEMPO_MARKING);
     default: break;
     }
 

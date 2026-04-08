@@ -50,7 +50,7 @@ enum class NotesInChordSelectionFilterTypes : unsigned int {
     ALL                     = ~(~0u << NUM_NOTES_IN_CHORD_SELECTION_FILTER_TYPES)
 };
 
-static constexpr size_t NUM_ELEMENTS_SELECTION_FILTER_TYPES = 20;
+static constexpr size_t NUM_ELEMENTS_SELECTION_FILTER_TYPES = 23;
 enum class ElementsSelectionFilterTypes : unsigned int {
     NONE                    = 0,
     DYNAMIC                 = 1 << 0,
@@ -73,6 +73,9 @@ enum class ElementsSelectionFilterTypes : unsigned int {
     BREATH                  = 1 << 17,
     TREMOLO                 = 1 << 18,
     GRACE_NOTE              = 1 << 19,
+    TEMPO_MARKING           = 1 << 20,
+    TIME_SIGNATURE          = 1 << 21,
+    KEY_SIGNATURE           = 1 << 22,
     ALL                     = ~(~0u << NUM_ELEMENTS_SELECTION_FILTER_TYPES)
 };
 
@@ -111,7 +114,9 @@ public:
 private:
     unsigned int m_filteredVoicesTypes = static_cast<unsigned int>(VoicesSelectionFilterTypes::ALL);
     unsigned int m_filteredNotesInChordTypes = static_cast<unsigned int>(NotesInChordSelectionFilterTypes::ALL);
-    unsigned int m_filteredElementsTypes = static_cast<unsigned int>(ElementsSelectionFilterTypes::ALL);
+    // Default: all original types ON, new system types (TEMPO_MARKING, TIME_SIGNATURE, KEY_SIGNATURE) OFF
+    static constexpr unsigned int ELEMENTS_DEFAULT = (1u << 20) - 1; // bits 0-19
+    unsigned int m_filteredElementsTypes = ELEMENTS_DEFAULT;
 
     bool m_includeSingleNotes = true;
 };
