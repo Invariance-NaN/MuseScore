@@ -37,6 +37,7 @@
 #include "dom/fret.h"
 #include "dom/harmony.h"
 #include "dom/lyrics.h"
+#include "dom/keysig.h"
 #include "dom/masterscore.h"
 #include "dom/measurerepeat.h"
 #include "dom/note.h"
@@ -45,7 +46,10 @@
 #include "dom/spanner.h"
 #include "dom/staff.h"
 #include "dom/text.h"
+#include "dom/tempo.h"
+#include "dom/tempotext.h"
 #include "dom/tie.h"
+#include "dom/timesig.h"
 #include "dom/tremolotwochord.h"
 #include "dom/tuplet.h"
 
@@ -662,12 +666,22 @@ bool Read460::pasteStaff(XmlReader& e, Segment* dst, staff_idx_t dstStaff, Fract
                            || tag == "PlayTechAnnotation"
                            || tag == "Capo"
                            || tag == "StringTunings"
-                           || tag == "TempoText"
+                           || tag == "Tempo"
                            || tag == "FiguredBass"
                            || tag == "Sticking"
                            || tag == "Fermata"
                            || tag == "HarpPedalDiagram"
                            ) {
+                    // Honor visual range-copy setting for tempo markings.
+                    // Previously the paste code matched "TempoText", but the
+                    // XML tag emitted by the writer is "Tempo" — so tempo
+                    // markings were never actually pasted in visual range
+                    // copies, matching the "tempo excluded" behavior users
+                    // observed. We now handle the correct tag.
+                    if (!MScore::rangeCopyTempo && tag == "Tempo") {
+                        e.skipCurrentElement();
+                        continue;
+                    }
                     EngravingItem* el = Factory::createItemByName(tag, score->dummy());
                     el->setTrack(ctx.track());                // a valid track might be necessary for el->read() to work
                     if (el->isFermata()) {
@@ -676,6 +690,15 @@ bool Read460::pasteStaff(XmlReader& e, Segment* dst, staff_idx_t dstStaff, Fract
                     TRead::readItem(el, e, ctx);
 
                     Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
+                    // Redundancy check for tempo markings: if the destination
+                    // already has the same tempo in effect, drop the pasted one.
+                    if (MScore::rangeCopySkipRedundant && el->isTempoText()) {
+                        const TempoText* tt = toTempoText(el);
+                        if (tt->tempo() == score->tempomap()->tempo(tick.ticks())) {
+                            delete el;
+                            continue;
+                        }
+                    }
                     Measure* m = score->tick2measure(tick);
                     Segment* seg = el->isFretDiagram()
                                    ? m->undoGetSegment(SegmentType::ChordRest, tick)
@@ -687,6 +710,66 @@ bool Read460::pasteStaff(XmlReader& e, Segment* dst, staff_idx_t dstStaff, Fract
                     // preserve *voice* from source, though
                     el->setStaffIdx(ctx.track() / VOICES);
                     score->undoAddElement(el);
+                } else if (tag == "TimeSig") {
+                    Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
+                    if (!MScore::rangeCopyTimeSig) {
+                        // Setting is off: do not paste time signatures.
+                        e.skipCurrentElement();
+                    } else {
+                        TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+                        ts->setTrack(ctx.track());
+                        TRead::read(ts, e, ctx);
+                        ts->setTrack(ctx.track());
+                        Measure* m = score->tick2measure(tick);
+                        if (!m) {
+                            delete ts;
+                        } else {
+                            // Snap to the start of the enclosing (or following)
+                            // measure. Time signatures apply per-measure.
+                            if (tick != m->tick()) {
+                                Measure* next = m->nextMeasure();
+                                if (next) {
+                                    m = next;
+                                }
+                            }
+                            staff_idx_t sIdx = ctx.track() / VOICES;
+                            // Redundancy check: skip if same value is already in effect.
+                            if (MScore::rangeCopySkipRedundant) {
+                                Fraction current = score->staff(sIdx)->timeSig(m->tick())
+                                                   ? score->staff(sIdx)->timeSig(m->tick())->sig()
+                                                   : score->sigmap()->timesig(m->tick().ticks()).nominal();
+                                if (current == ts->sig()) {
+                                    delete ts;
+                                    continue;
+                                }
+                            }
+                            score->cmdAddTimeSig(m, sIdx, ts, false);
+                            // cmdAddTimeSig takes ownership of ts.
+                        }
+                    }
+                } else if (tag == "KeySig") {
+                    Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
+                    if (!MScore::rangeCopyKeySig) {
+                        e.skipCurrentElement();
+                    } else {
+                        KeySig* ks = Factory::createKeySig(score->dummy()->segment());
+                        ks->setTrack(ctx.track());
+                        TRead::read(ks, e, ctx);
+                        ks->setTrack(ctx.track());
+                        staff_idx_t sIdx = ctx.track() / VOICES;
+                        Staff* staff = score->staff(sIdx);
+                        if (MScore::rangeCopySkipRedundant && staff) {
+                            KeySigEvent current = staff->keySigEvent(tick);
+                            if (current == ks->keySigEvent()) {
+                                delete ks;
+                                continue;
+                            }
+                        }
+                        if (staff) {
+                            score->undoChangeKeySig(staff, tick, ks->keySigEvent());
+                        }
+                        delete ks;
+                    }
                 } else if (tag == "Clef") {
                     Fraction tick = doScale ? (ctx.tick() - dstTick) * scale + dstTick : ctx.tick();
                     Measure* m = score->tick2measure(tick);

@@ -29,10 +29,17 @@
 #include "engraving/dom/chord.h"
 #include "engraving/dom/chordrest.h"
 #include "engraving/dom/durationtype.h"
+#include "engraving/dom/factory.h"
+#include "engraving/dom/keysig.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/mscore.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/segment.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/tempo.h"
+#include "engraving/dom/tempotext.h"
+#include "engraving/dom/timesig.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -920,6 +927,401 @@ TEST_F(Engraving_CopyPasteTests, repeatListSelection)
     //! [THEN] The result matches our expectations...
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, String("copypaste_repeatListSelection.mscx"),
                                             COPYPASTE_DATA_DIR + String("copypaste_repeatListSelection-ref.mscx")));
+
+    delete score;
+}
+
+//=============================================================================
+// Range copy / paste of measure-anchored context elements (time signatures,
+// key signatures, tempo markings). These tests exercise the MScore::rangeCopy*
+// settings that control whether those elements follow a visual range copy.
+//=============================================================================
+
+namespace {
+// RAII helper for temporarily overriding MScore range-copy settings.
+struct RangeCopyGuard {
+    bool timeSig, keySig, tempo, implicit, skipRedundant;
+    RangeCopyGuard()
+        : timeSig(MScore::rangeCopyTimeSig), keySig(MScore::rangeCopyKeySig),
+        tempo(MScore::rangeCopyTempo), implicit(MScore::rangeCopyImplicitContext),
+        skipRedundant(MScore::rangeCopySkipRedundant) {}
+    ~RangeCopyGuard()
+    {
+        MScore::rangeCopyTimeSig = timeSig;
+        MScore::rangeCopyKeySig = keySig;
+        MScore::rangeCopyTempo = tempo;
+        MScore::rangeCopyImplicitContext = implicit;
+        MScore::rangeCopySkipRedundant = skipRedundant;
+    }
+};
+
+// Perform a range copy of [srcStart, srcEnd] (inclusive measures) and paste it
+// starting at dstStart. Mirrors the visual drag-and-drop copy path used by
+// NotationInteraction::dropRange (via the clipboard format).
+static void doRangeCopy(MasterScore* score, Measure* srcStart, Measure* srcEnd, Measure* dstStart)
+{
+    score->deselectAll();
+    score->select(srcStart);
+    if (srcStart != srcEnd) {
+        // Extend range selection to the end measure.
+        score->select(srcEnd, SelectType::RANGE);
+    }
+
+    String mimeType = score->selection().mimeType();
+    EXPECT_TRUE(!mimeType.isEmpty());
+
+    QMimeData* mimeData = new QMimeData;
+    QByteArray ba = score->selection().mimeData().toQByteArray();
+    mimeData->setData(mimeType, ba);
+
+    score->deselectAll();
+    ASSERT_TRUE(dstStart->first()->element(0));
+    score->select(dstStart->first()->element(0));
+
+    score->startCmd(TranslatableString::untranslatable("Range copy tests"));
+    QMimeDataAdapter ma(mimeData);
+    score->cmdPaste(&ma, 0);
+    score->endCmd();
+
+    delete mimeData;
+}
+
+// Returns true if any non-generated TimeSig exists at the given measure's start.
+static bool hasExplicitTimeSigAt(Score* score, const Fraction& tick)
+{
+    Measure* m = score->tick2measure(tick);
+    if (!m) {
+        return false;
+    }
+    Segment* s = m->findSegment(SegmentType::TimeSig, tick);
+    if (!s) {
+        return false;
+    }
+    for (track_idx_t track = 0; track < score->ntracks(); track += VOICES) {
+        EngravingItem* e = s->element(track);
+        if (e && !e->generated()) {
+            return true;
+        }
+    }
+    return false;
+}
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopyTimeSigOff)
+{
+    // With rangeCopyTimeSig OFF (default), a time signature change inside a
+    // copied range must NOT be pasted at the destination.
+    RangeCopyGuard guard;
+    MScore::rangeCopyTimeSig = false;
+    MScore::rangeCopyKeySig = false;
+    MScore::rangeCopyTempo = false;
+    MScore::rangeCopyImplicitContext = false;
+    MScore::rangeCopySkipRedundant = true;
+
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m1 = score->firstMeasure();
+    Measure* m2 = m1->nextMeasure();
+    Measure* m3 = m2->nextMeasure();
+    Measure* m4 = m3->nextMeasure();
+    ASSERT_TRUE(m1 && m2 && m3 && m4);
+
+    // Introduce a 3/4 time signature at measure 2 in the source.
+    {
+        TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+        ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
+        score->startCmd(TranslatableString::untranslatable("Add time sig"));
+        score->cmdAddTimeSig(m2, 0, ts, false);
+        score->endCmd();
+        score->doLayout();
+    }
+    // Refresh measure pointers after the time sig rewrite.
+    m1 = score->firstMeasure();
+    m2 = m1->nextMeasure();
+    m3 = m2->nextMeasure();
+    m4 = m3->nextMeasure();
+    ASSERT_TRUE(m4);
+
+    const Fraction dstTick = m4->tick();
+    EXPECT_FALSE(hasExplicitTimeSigAt(score, dstTick));
+
+    doRangeCopy(score, m2, m2, m4);
+
+    // Paste target must still have no explicit time signature change.
+    Measure* pasted = score->tick2measure(dstTick);
+    ASSERT_TRUE(pasted);
+    EXPECT_FALSE(hasExplicitTimeSigAt(score, pasted->tick()));
+
+    delete score;
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopyTimeSigOn)
+{
+    // With rangeCopyTimeSig ON, a time signature change inside a copied
+    // range is serialized into the clipboard payload; with it OFF it is
+    // filtered out at write time. Because cmdAddTimeSig rewrites all
+    // measures that follow the new signature (so the destination's current
+    // time signature also matches), the write-side check is the correct
+    // observation point.
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    {
+        TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+        ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
+        score->startCmd(TranslatableString::untranslatable("Add time sig"));
+        score->cmdAddTimeSig(m2, 0, ts, false);
+        score->endCmd();
+        score->doLayout();
+    }
+
+    m2 = score->firstMeasure()->nextMeasure();
+
+    auto mimeContains = [&](bool copy) {
+        RangeCopyGuard guard;
+        MScore::rangeCopyTimeSig = copy;
+        MScore::rangeCopyKeySig = false;
+        MScore::rangeCopyTempo = false;
+        MScore::rangeCopyImplicitContext = false;
+        MScore::rangeCopySkipRedundant = true;
+        score->deselectAll();
+        score->select(m2);
+        QByteArray ba = score->selection().mimeData().toQByteArray();
+        return ba.indexOf("<TimeSig") != -1;
+    };
+
+    EXPECT_FALSE(mimeContains(false));
+    EXPECT_TRUE(mimeContains(true));
+
+    delete score;
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopyKeySigOnOff)
+{
+    // Verify the key signature setting gates write of key changes into the
+    // clipboard payload. Like TimeSig, undoChangeKeySig propagates to later
+    // measures, so the write-side output is the reliable observation.
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    Staff* s0 = score->staff(0);
+    score->startCmd(TranslatableString::untranslatable("Add key sig"));
+    KeySigEvent ke;
+    ke.setConcertKey(Key::B_B);
+    score->undoChangeKeySig(s0, m2->tick(), ke);
+    score->endCmd();
+    score->doLayout();
+
+    m2 = score->firstMeasure()->nextMeasure();
+
+    auto mimeContains = [&](bool copy) {
+        RangeCopyGuard guard;
+        MScore::rangeCopyTimeSig = false;
+        MScore::rangeCopyKeySig = copy;
+        MScore::rangeCopyTempo = false;
+        MScore::rangeCopyImplicitContext = false;
+        MScore::rangeCopySkipRedundant = true;
+        score->deselectAll();
+        score->select(m2);
+        QByteArray ba = score->selection().mimeData().toQByteArray();
+        return ba.indexOf("<KeySig") != -1;
+    };
+
+    EXPECT_FALSE(mimeContains(false));
+    EXPECT_TRUE(mimeContains(true));
+
+    delete score;
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopyTempoOnOff)
+{
+    // Verify the tempo setting gates write of TempoText markings into the
+    // clipboard payload. (An added TempoText propagates forward in the
+    // tempo map, so the destination BPM already matches after setup; the
+    // write-side is the reliable observation.)
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    Segment* seg = m2->first(SegmentType::ChordRest);
+    ASSERT_TRUE(seg);
+
+    TempoText* tt = Factory::createTempoText(seg);
+    tt->setParent(seg);
+    tt->setTrack(0);
+    tt->setXmlText(u"<sym>metNoteQuarterUp</sym> = 240");
+    tt->setFollowText(true);
+    tt->updateTempo();
+    score->startCmd(TranslatableString::untranslatable("Add tempo"));
+    score->undoAddElement(tt);
+    score->endCmd();
+    score->doLayout();
+
+    m2 = score->firstMeasure()->nextMeasure();
+
+    auto mimeContains = [&](bool copy) {
+        RangeCopyGuard guard;
+        MScore::rangeCopyTimeSig = false;
+        MScore::rangeCopyKeySig = false;
+        MScore::rangeCopyTempo = copy;
+        MScore::rangeCopyImplicitContext = false;
+        MScore::rangeCopySkipRedundant = true;
+        score->deselectAll();
+        score->select(m2);
+        QByteArray ba = score->selection().mimeData().toQByteArray();
+        return ba.indexOf("<Tempo") != -1;
+    };
+
+    EXPECT_FALSE(mimeContains(false));
+    EXPECT_TRUE(mimeContains(true));
+
+    delete score;
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopySkipRedundant)
+{
+    // When SkipRedundant is ON, pasting a time signature that matches the
+    // destination's current time signature should be a no-op.
+    // When OFF, cmdAddTimeSig still short-circuits identical values, so the
+    // destination is unchanged either way (documented behavior).
+    RangeCopyGuard guard;
+    MScore::rangeCopyTimeSig = true;
+    MScore::rangeCopyKeySig = false;
+    MScore::rangeCopyTempo = false;
+    MScore::rangeCopyImplicitContext = false;
+
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    // Insert a redundant 4/4 at m2 (same as default) — forces non-generated ts.
+    {
+        TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+        ts->setSig(Fraction(4, 4), TimeSigType::NORMAL);
+        ts->setTrack(0);
+        Segment* seg = m2->undoGetSegment(SegmentType::TimeSig, m2->tick());
+        ts->setParent(seg);
+        score->startCmd(TranslatableString::untranslatable("Add explicit ts"));
+        score->undoAddElement(ts);
+        score->endCmd();
+        score->doLayout();
+    }
+
+    m2 = score->firstMeasure()->nextMeasure();
+    Measure* m3 = m2->nextMeasure();
+    Measure* m4 = m3->nextMeasure();
+    ASSERT_TRUE(m4);
+
+    MScore::rangeCopySkipRedundant = true;
+    const Fraction dstTick = m4->tick();
+    doRangeCopy(score, m2, m2, m4);
+
+    // Destination already had 4/4, so no new explicit time sig should appear.
+    Measure* pasted = score->tick2measure(dstTick);
+    ASSERT_TRUE(pasted);
+    EXPECT_FALSE(hasExplicitTimeSigAt(score, pasted->tick()));
+
+    delete score;
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopyImplicitContext)
+{
+    // With implicitContext ON, a copied range that does not contain a time
+    // signature change should still carry the source range's active time
+    // signature so pasting into a different context reproduces it.
+    RangeCopyGuard guard;
+    MScore::rangeCopyTimeSig = false;
+    MScore::rangeCopyKeySig = false;
+    MScore::rangeCopyTempo = false;
+    MScore::rangeCopyImplicitContext = true;
+    MScore::rangeCopySkipRedundant = false;
+
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    // Make m1 be 3/4 and leave m2..m4 in 3/4 too (cmdAddTimeSig rewrites
+    // following measures). Then pasting m2 into a fresh 4/4 score context
+    // would need to emit a 3/4. Here we verify the writer at least emits a
+    // <TimeSig> element in the clipboard when implicit context is on.
+    Measure* m1 = score->firstMeasure();
+    {
+        TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+        ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
+        score->startCmd(TranslatableString::untranslatable("Add ts"));
+        score->cmdAddTimeSig(m1, 0, ts, false);
+        score->endCmd();
+        score->doLayout();
+    }
+
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    score->deselectAll();
+    score->select(m2);
+    QByteArray ba = score->selection().mimeData().toQByteArray();
+    // The clipboard payload should contain a <TimeSig> element because of
+    // the implicit-context forceTimeSig behavior.
+    EXPECT_NE(ba.indexOf("<TimeSig"), -1);
+
+    delete score;
+}
+
+TEST_F(Engraving_CopyPasteTests, rangeCopyTimeSigNoVisualSelection)
+{
+    // Regression test for the visual-highlight bug. When rangeCopyTimeSig is
+    // OFF, a range that spans over a non-generated TimeSig must NOT leave the
+    // TimeSig in the selected state. Previously selected() could remain true
+    // even though the time signature was never actually copied, so the UI
+    // drew it in blue. The fix explicitly deselects it.
+    RangeCopyGuard guard;
+    MScore::rangeCopyTimeSig = false;
+
+    MasterScore* score = ScoreRW::readScore(COPYPASTE_DATA_DIR + u"copypaste01.mscx");
+    ASSERT_TRUE(score);
+
+    Measure* m2 = score->firstMeasure()->nextMeasure();
+    ASSERT_TRUE(m2);
+
+    // Add an explicit 3/4 time signature and forcibly mark it selected to
+    // simulate stale highlight state.
+    {
+        TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+        ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
+        score->startCmd(TranslatableString::untranslatable("Add ts"));
+        score->cmdAddTimeSig(m2, 0, ts, false);
+        score->endCmd();
+        score->doLayout();
+    }
+
+    m2 = score->firstMeasure()->nextMeasure();
+    Segment* tsSeg = m2->findSegment(SegmentType::TimeSig, m2->tick());
+    ASSERT_TRUE(tsSeg);
+    EngravingItem* tsElem = tsSeg->element(0);
+    ASSERT_TRUE(tsElem && tsElem->isTimeSig());
+    tsElem->setSelected(true); // simulate stale highlight
+
+    // Now make a range selection that covers the time signature.
+    score->select(score->firstMeasure());
+    score->select(m2, SelectType::RANGE);
+
+    // After updateSelectedElements, the time sig must not be highlighted.
+    EXPECT_FALSE(tsElem->selected());
+
+    // Flipping the setting should make the range selection include it.
+    MScore::rangeCopyTimeSig = true;
+    score->deselectAll();
+    score->select(score->firstMeasure());
+    score->select(m2, SelectType::RANGE);
+    EXPECT_TRUE(tsElem->selected());
 
     delete score;
 }

@@ -748,8 +748,27 @@ void Selection::updateSelectedElements()
     //! if all of their contained elements are selected...
     std::unordered_set<Tuplet*> innerTuplets;
 
+    // A measure range selection begins at that measure's first ChordRest
+    // segment, so any TimeSig/KeySig segments at the same tick (which are
+    // ordered earlier in the segment list) would be invisible to the loop
+    // below. Walk back over those header segments so we can (de)select them
+    // consistently with the range-copy settings, fixing the stale blue
+    // highlight bug on visual range selections.
+    Segment* firstSegment = m_startSegment;
+    if (firstSegment) {
+        while (firstSegment->prev1()
+               && firstSegment->prev1()->tick() == m_startSegment->tick()
+               && firstSegment->prev1()->measure() == m_startSegment->measure()
+               && (firstSegment->prev1()->isType(SegmentType::TimeSig)
+                   || firstSegment->prev1()->isType(SegmentType::KeySig)
+                   || firstSegment->prev1()->isType(SegmentType::KeySigAnnounce)
+                   || firstSegment->prev1()->isType(SegmentType::TimeSigAnnounce))) {
+            firstSegment = firstSegment->prev1();
+        }
+    }
+
     for (track_idx_t st = startTrack; st < endTrack; ++st) {
-        for (Segment* s = m_startSegment; s && (s != m_endSegment); s = s->next1MM()) {
+        for (Segment* s = firstSegment; s && (s != m_endSegment); s = s->next1MM()) {
             if (!s->enabled() || s->isEndBarLineType()) { // do not select end bar line
                 continue;
             }
@@ -763,10 +782,41 @@ void Selection::updateSelectedElements()
                         appendFiltered(harm);
                     }
                 }
+                // If the visual range-copy setting for tempo is off, do not
+                // visually highlight tempo markings as part of the range,
+                // so the highlight matches what would actually be copied.
+                if (!MScore::rangeCopyTempo
+                    && (e->type() == ElementType::TEMPO_TEXT
+                        || e->type() == ElementType::GRADUAL_TEMPO_CHANGE)) {
+                    e->setSelected(false);
+                    continue;
+                }
                 appendFiltered(e);
             }
             EngravingItem* e = s->element(st);
-            if (!e || e->generated() || e->isTimeSig() || e->isKeySig()) {
+            if (!e || e->generated()) {
+                continue;
+            }
+            // Previously time/key signatures were unconditionally skipped
+            // here, which left them visually highlighted if something else
+            // had marked them selected. Instead, include them in the
+            // selection only when the corresponding range-copy setting is
+            // enabled, and explicitly deselect them otherwise so the
+            // highlight always matches what will be copied.
+            if (e->isTimeSig()) {
+                if (MScore::rangeCopyTimeSig) {
+                    appendFiltered(e);
+                } else {
+                    e->setSelected(false);
+                }
+                continue;
+            }
+            if (e->isKeySig()) {
+                if (MScore::rangeCopyKeySig) {
+                    appendFiltered(e);
+                } else {
+                    e->setSelected(false);
+                }
                 continue;
             }
 

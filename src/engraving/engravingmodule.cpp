@@ -254,6 +254,12 @@ void EngravingModule::onInit(const IApplication::RunMode&)
     MScore::warnGuitarBends     = true;
     MScore::pedalEventsMinTicks = 1;
 
+    MScore::rangeCopyTimeSig         = false;
+    MScore::rangeCopyKeySig          = false;
+    MScore::rangeCopyTempo           = false;
+    MScore::rangeCopyImplicitContext = false;
+    MScore::rangeCopySkipRedundant   = true;
+
     Drumset::initDrumset();
     FiguredBass::readConfigFile(String());
 

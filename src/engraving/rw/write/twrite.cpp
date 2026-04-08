@@ -3530,6 +3530,35 @@ void TWrite::writeSegments(XmlWriter& xml, WriteContext& ctx, track_idx_t strack
     Fraction endTick   = eseg ? eseg->tick() : score->lastMeasure()->endTick();
     bool clip          = ctx.clipboardmode();
 
+    // "Implicit context" option: when copying a range, write the
+    // time/key/tempo already in effect at the start of the range so that
+    // pasting reproduces that context. Piggy-backs on the existing
+    // forceTimeSig mechanism, which writes an initial TimeSig+KeySig at
+    // the first ChordRest segment.
+    const bool implicitContext = clip && MScore::rangeCopyImplicitContext;
+    if (implicitContext) {
+        forceTimeSig = true;
+    }
+
+    // For visual (drag) range copy, a range selection that covers an entire
+    // measure actually starts at that measure's first ChordRest segment, so
+    // any TimeSig/KeySig segments sharing the same tick (which always come
+    // earlier in the segment list) would be left out. Walk backwards past
+    // those header segments so copy-with-context settings work as expected.
+    if (clip && sseg) {
+        Segment* rewound = sseg;
+        while (rewound->prev1()
+               && rewound->prev1()->tick() == sseg->tick()
+               && rewound->prev1()->measure() == sseg->measure()
+               && (rewound->prev1()->isType(SegmentType::TimeSig)
+                   || rewound->prev1()->isType(SegmentType::KeySig)
+                   || rewound->prev1()->isType(SegmentType::KeySigAnnounce)
+                   || rewound->prev1()->isType(SegmentType::TimeSigAnnounce))) {
+            rewound = rewound->prev1();
+        }
+        sseg = rewound;
+    }
+
     // in clipboard mode, ls might be in an mmrest
     // since we are traversing regular measures,
     // force them out of mmRest
@@ -3615,6 +3644,12 @@ void TWrite::writeSegments(XmlWriter& xml, WriteContext& ctx, track_idx_t strack
                 if (e1->generated()) {
                     continue;
                 }
+                // Honor visual range-copy settings for context annotations.
+                if (clip && !MScore::rangeCopyTempo
+                    && (e1->type() == ElementType::TEMPO_TEXT
+                        || e1->type() == ElementType::GRADUAL_TEMPO_CHANGE)) {
+                    continue;
+                }
                 bool writeSystem = writeSystemElements;
                 if (!writeSystem) {
                     ElementType et = e1->type();
@@ -3683,6 +3718,13 @@ void TWrite::writeSegments(XmlWriter& xml, WriteContext& ctx, track_idx_t strack
                 continue;
             }
             if (e->generated()) {
+                continue;
+            }
+            // Honor visual range-copy settings for context elements.
+            if (clip && e->isTimeSig() && !MScore::rangeCopyTimeSig && !forceTimeSig) {
+                continue;
+            }
+            if (clip && e->isKeySig() && !MScore::rangeCopyKeySig && !forceTimeSig) {
                 continue;
             }
             if (forceTimeSig && track2voice(track) == 0 && segment->segmentType() == SegmentType::ChordRest && !timeSigWritten

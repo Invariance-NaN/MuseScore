@@ -91,6 +91,12 @@ static const Settings::Key IS_CANVAS_ORIENTATION_VERTICAL_KEY(module_name, "ui/c
 
 static const Settings::Key COLOR_NOTES_OUTSIDE_OF_USABLE_PITCH_RANGE(module_name, "score/note/warnPitchRange");
 static const Settings::Key WARN_GUITAR_BENDS(module_name, "score/note/warnGuitarBends");
+
+static const Settings::Key RANGE_COPY_TIME_SIG(module_name, "score/rangeCopy/timeSig");
+static const Settings::Key RANGE_COPY_KEY_SIG(module_name, "score/rangeCopy/keySig");
+static const Settings::Key RANGE_COPY_TEMPO(module_name, "score/rangeCopy/tempo");
+static const Settings::Key RANGE_COPY_IMPLICIT_CONTEXT(module_name, "score/rangeCopy/implicitContext");
+static const Settings::Key RANGE_COPY_SKIP_REDUNDANT(module_name, "score/rangeCopy/skipRedundant");
 static const Settings::Key REALTIME_DELAY(module_name, "io/midi/realtimeDelay");
 static const Settings::Key USE_MIDI_VELOCITY_AND_DURATION_DURING_NOTE_INPUT(module_name,
                                                                             "io/midi/useMidiVelocityAndDurationDuringNoteInput");
@@ -301,6 +307,32 @@ void NotationConfiguration::init()
     settings()->valueChanged(WARN_GUITAR_BENDS).onReceive(this, [this](const Val& val) {
         m_warnGuitarBendsChanged.send(val.toBool());
     });
+
+    // Visual range copy/paste defaults.
+    // These preserve the pre-existing behavior: only TempoText was carried
+    // across by range drag-and-drop (key/time signatures were not), and
+    // duplicate pastes were silently dropped. Users can flip any of these
+    // through NotationConfiguration or (later) a Preferences UI.
+    settings()->setDefaultValue(RANGE_COPY_TIME_SIG, Val(false));
+    settings()->valueChanged(RANGE_COPY_TIME_SIG).onReceive(this, [](const Val& val) {
+        mu::engraving::MScore::rangeCopyTimeSig = val.toBool();
+    });
+    settings()->setDefaultValue(RANGE_COPY_KEY_SIG, Val(false));
+    settings()->valueChanged(RANGE_COPY_KEY_SIG).onReceive(this, [](const Val& val) {
+        mu::engraving::MScore::rangeCopyKeySig = val.toBool();
+    });
+    settings()->setDefaultValue(RANGE_COPY_TEMPO, Val(false));
+    settings()->valueChanged(RANGE_COPY_TEMPO).onReceive(this, [](const Val& val) {
+        mu::engraving::MScore::rangeCopyTempo = val.toBool();
+    });
+    settings()->setDefaultValue(RANGE_COPY_IMPLICIT_CONTEXT, Val(false));
+    settings()->valueChanged(RANGE_COPY_IMPLICIT_CONTEXT).onReceive(this, [](const Val& val) {
+        mu::engraving::MScore::rangeCopyImplicitContext = val.toBool();
+    });
+    settings()->setDefaultValue(RANGE_COPY_SKIP_REDUNDANT, Val(true));
+    settings()->valueChanged(RANGE_COPY_SKIP_REDUNDANT).onReceive(this, [](const Val& val) {
+        mu::engraving::MScore::rangeCopySkipRedundant = val.toBool();
+    });
     settings()->setDefaultValue(REALTIME_DELAY, Val(750));
     settings()->valueChanged(REALTIME_DELAY).onReceive(this, [this](const Val& val) {
         m_delayBetweenNotesInRealTimeModeMillisecondsChanged.send(val.toInt());
@@ -337,6 +369,12 @@ void NotationConfiguration::init()
 
     mu::engraving::MScore::warnPitchRange = colorNotesOutsideOfUsablePitchRange();
     mu::engraving::MScore::warnGuitarBends = warnGuitarBends();
+
+    mu::engraving::MScore::rangeCopyTimeSig = settings()->value(RANGE_COPY_TIME_SIG).toBool();
+    mu::engraving::MScore::rangeCopyKeySig = settings()->value(RANGE_COPY_KEY_SIG).toBool();
+    mu::engraving::MScore::rangeCopyTempo = settings()->value(RANGE_COPY_TEMPO).toBool();
+    mu::engraving::MScore::rangeCopyImplicitContext = settings()->value(RANGE_COPY_IMPLICIT_CONTEXT).toBool();
+    mu::engraving::MScore::rangeCopySkipRedundant = settings()->value(RANGE_COPY_SKIP_REDUNDANT).toBool();
 
     // Restore stored grid size values
     mu::engraving::MScore::setHRaster(settings()->value(HORIZONTAL_GRID_SIZE_KEY).toInt());

@@ -210,6 +210,23 @@ public:
     static bool warnGuitarBends;
     static int pedalEventsMinTicks;
 
+    //! Options controlling visual (drag-and-drop) range copy/paste for
+    //! measure-anchored context elements. Defaults preserve previous
+    //! behavior, in which time signatures, key signatures, and tempo
+    //! markings were all excluded from the copied range.
+    static bool rangeCopyTimeSig;
+    static bool rangeCopyKeySig;
+    static bool rangeCopyTempo;
+    //! When true, a time/key/tempo element is also emitted at the very
+    //! start of a copied range representing the "implicit" context of the
+    //! source (i.e. the time sig/key sig/tempo that was already in effect
+    //! before the selected range began). Off by default.
+    static bool rangeCopyImplicitContext;
+    //! When true, a pasted time/key/tempo element is silently dropped if
+    //! it would be a no-op at the destination (same value as what is
+    //! already in effect there). On by default.
+    static bool rangeCopySkipRedundant;
+
     static double nudgeStep;
     static double nudgeStep10;
     static double nudgeStep50;

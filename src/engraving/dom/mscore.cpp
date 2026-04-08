@@ -52,6 +52,12 @@ bool MScore::warnPitchRange;
 bool MScore::warnGuitarBends;
 int MScore::pedalEventsMinTicks;
 
+bool MScore::rangeCopyTimeSig = false;
+bool MScore::rangeCopyKeySig = false;
+bool MScore::rangeCopyTempo = false;
+bool MScore::rangeCopyImplicitContext = false;
+bool MScore::rangeCopySkipRedundant = true;
+
 double MScore::nudgeStep;
 double MScore::nudgeStep10;
 double MScore::nudgeStep50;
